@@ -45,7 +45,10 @@ AX, AY = 50, 600                 # coin haut gauche de l'arène à l'écran
 SC = 880 / ws.AW                 # l'arène tient entre x = 50 et 930, y = 600 et 1517
 AWP, AHP = int(round(ws.AW * SC)), int(round(ws.AH * SC))
 CX = AX + AWP / 2
-T_BOARD, T_SLAM, T_NEXT = 1.3, 2.65, 4.2     # après la défaite : classement, 1re place, « Who's next? »
+T_BOARD, T_SLAM, T_NEXT = 0.95, 1.75, 2.2    # après la défaite : classement, 1re place, « Who's next? » (4 s à l'écran)
+BOARD_Y, ROW_Y, ROW_DY = 205, 330, 124       # fin : titre du classement, première ligne, écart des lignes
+NEXT_Y, GRID_Y, GRID_DY = 968, 1085, 143     # « Who's next? », puis les billes qui restent, par rangées de 3
+GRID_X = (197, 490, 783)
 
 BG_TOP, BG_BOT = (10, 8, 24), (2, 2, 8)
 FILL = (6, 5, 15)
@@ -248,6 +251,13 @@ class Show:
         for f in range(nf):
             lag = self.hp[f] if self.hp[f] >= lag else lag + (self.hp[f] - lag) * 0.07
             self.hp_lag[f] = lag
+        # sens de la course, lissé : la flamme de la bille penche vers l'arrière sans à-coup aux rebonds
+        self.lean, cur = np.zeros((nf, 2)), None
+        for f, s in enumerate(self.snaps):
+            sp = math.hypot(s["vx"], s["vy"]) or 1.0
+            v = np.array([-s["vx"] / sp, -s["vy"] / sp])
+            cur = v if cur is None else cur + (v - cur) * 0.10
+            self.lean[f] = cur
         # boss : arrivée, charges, chute
         self.boss_spawn = [f for f, k, d in self.events if k == "spawn" and d["k"] == "boss"]
         self.boss_kill = [f for f, k, d in self.events if k == "kill" and d["k"] == "boss"]
@@ -336,7 +346,9 @@ def limiter(st, thr, blk=32):
 
 PROG = [(0, 3, 7), (-4, 0, 3), (3, 7, 10), (-2, 2, 5)]      # un accord par vague : la mineur, fa, do, sol
 BOSS_CHORD = (0, 3, 6)                                      # accord diminué pour les vagues de boss
+END_CHORD = (0, 4, 7)                                       # la majeur pour le classement
 KEY = 110.0
+CEIL = 10 ** (-2 / 20)                                      # plafond du limiteur : -2 dB
 
 
 def build_audio(sh):
@@ -439,9 +451,11 @@ def build_audio(sh):
                 q = np.arange(m) / m
                 put(L, np.sin(2 * np.pi * np.cumsum(300 + 1100 * q ** 2) / SR) * q ** 2, t - 0.4, 0.06)
                 put(R, np.sin(2 * np.pi * np.cumsum(304 + 1100 * q ** 2) / SR) * q ** 2, t - 0.4, 0.06)
-                put(low, sweep(180, 50, 0.3, 12), t, 0.30)
-                for j, sm in enumerate((ch[0] + 12, ch[2] + 12, ch[0] + 24)):
-                    pan(pluck(KEY * 2 ** (sm / 12), 0.9, 4.5, 1.3), t + j * 0.01, 0.12)
+            else:                                 # première image : le feu prend d'un coup
+                pan(noise(0.7, 5, 300, 4500, 18, attack=0.01), t, 0.22)
+            put(low, sweep(180, 50, 0.3, 12), t, 0.30)
+            for j, sm in enumerate((ch[0] + 12, ch[2] + 12, ch[0] + 24)):
+                pan(pluck(KEY * 2 ** (sm / 12), 0.9, 4.5, 1.3), t + j * 0.01, 0.12)
         elif kind == "clash":
             heavy = {"armor": 1, "boss": 2}.get(d["k"], 0)
             pan(tinks[int(rng.integers(0, 8 - 3 * heavy))], t, 0.27 + 0.06 * heavy, d["x"])
@@ -490,6 +504,26 @@ def build_audio(sh):
     for j, sm in enumerate((7, 12, 14)):
         pan(pluck(4 * KEY * 2 ** (sm / 12), 1.2, 3.5, 1.2), ko + T_NEXT + j * 0.14, 0.14)
 
+    # --- fin : la musique reprend avec le classement et tient jusqu'à la dernière image
+    t0 = ko + T_BOARD
+    m = n - int(t0 * SR)
+    tt = np.arange(m) / SR
+    pad = sum(0.6 * np.sin(2 * np.pi * KEY * 2 ** (sm / 12) * tt)
+              + np.sin(2 * np.pi * 2 * KEY * 2 ** (sm / 12) * tt + 0.3 * np.sin(2 * np.pi * 0.7 * tt)) for sm in END_CHORD)
+    for buf in (L, R):
+        put(buf, pad * np.minimum(1, tt / 0.3), t0, 0.030)
+    k, e = 0, END_CHORD
+    while t0 + k * 0.28 < sh.D:
+        ts = t0 + k * 0.28
+        sm = (e[0], e[2], e[1], e[2], e[0] + 12, e[2], e[1], e[2])[k % 8]
+        put(low, note(sm, 0.3, 11.0), ts, 0.24)
+        pan(note(sm + 24, 0.2, 16.0), ts, 0.10)
+        if k % 2 == 0:
+            put(low, kick, ts, 0.27)
+        else:
+            pan(hat, ts, 0.045)
+        k += 1
+
     low = np.tanh(low)                            # les gros coups graves sont arrondis, jamais écrêtés
     ir_len = int(SR * 1.2)
     m, tt = n + ir_len, np.arange(ir_len) / SR
@@ -500,21 +534,33 @@ def build_audio(sh):
         ir[0] = 1.0
         chans.append(np.fft.irfft(np.fft.rfft(buf, m) * np.fft.rfft(ir), m)[:n] + low)
     st = np.stack(chans, 1)
-    st *= np.minimum(1, (n - np.arange(n)) / (0.25 * SR))[:, None]
+    st *= np.minimum(1, (n - np.arange(n)) / (0.005 * SR))[:, None]   # 5 ms, moins d'une image : seulement contre le clic final
     # la pause de la défaite : le son tombe presque à zéro, puis le verre éclate
     st *= np.interp(tn, [ko + 0.05, ko + 0.14, thaw - 0.004, thaw], [1, 0.05, 0.05, 1])[:, None]
+    bounds = list(wave_t) + [ko]
+
+    def lin(a, b):
+        return math.sqrt(float(np.mean(st[int(a * SR):int(b * SR)] ** 2))) + 1e-12
+
+    # les premières vagues au niveau de la vague 4 : gain mesuré sur le mixage, glissé en 60 ms aux arrivées de vague
+    ref = min(3, len(wave_t) - 1)
+    gains = [float(np.clip(lin(bounds[ref], bounds[ref + 1]) / lin(bounds[j], bounds[j + 1]), 1.0, 2.0)) for j in range(ref)] + [1.0]
+    xs, ys = [0.0], [gains[0]]
+    for j in range(1, ref + 1):
+        xs += [bounds[j] - 0.03, bounds[j] + 0.03]
+        ys += [gains[j - 1], gains[j]]
+    st *= np.interp(tn, xs, ys)[:, None]
     thr = float(np.abs(st).max()) * 10 ** (-6 / 20)   # au plus 6 dB de réduction, sur les plus gros coups seulement
     st, gmin, active = limiter(st, thr)
-    st *= 0.89 / thr                              # crête à -1 dB : aucune saturation
+    st *= CEIL / thr                              # crête à -2 dB : aucune saturation
 
     def rms(a, b):
-        return 20 * math.log10(math.sqrt(float(np.mean(st[int(a * SR):int(b * SR)] ** 2))) + 1e-9)
+        return 20 * math.log10(lin(a, b))
 
-    bounds = list(wave_t) + [ko]
     info = {"peak": float(np.abs(st).max()), "clipped": int((np.abs(st) >= 0.999).sum()),
             "limit_db": 20 * math.log10(gmin), "limit_active": active, "rms": rms(0, sh.D), "first_second": rms(0, 1),
             "waves": [rms(bounds[j], bounds[j + 1]) for j in range(len(wave_t))],
-            "pause": rms(ko + 0.12, thaw - 0.02), "end": rms(ko + T_SLAM, sh.D)}
+            "pause": rms(ko + 0.16, thaw - 0.02), "end": rms(ko + T_NEXT, sh.D), "last": rms(sh.D - 0.5, sh.D)}
     return st, info
 
 
@@ -556,7 +602,7 @@ def font(size):
     return G[key]
 
 
-def text(c, s, x, y, size, col=WHITE, outline=7, scale=1.0, alpha=1.0, align=0):
+def text(c, s, x, y, size, col=WHITE, outline=7, scale=1.0, alpha=1.0, align=0, hollow=False):
     """texte à contour noir, centré en hauteur sur y ; align : 0 centré sur x, -1 x à gauche, 1 x à droite"""
     if alpha <= 0.003:
         return 0.0
@@ -576,9 +622,13 @@ def text(c, s, x, y, size, col=WHITE, outline=7, scale=1.0, alpha=1.0, align=0):
     c.translate(x, y)
     c.scale(scale, scale)
     c.translate(-w / 2 if align == 0 else 0.0 if align < 0 else -w, cap / 2)
-    c.drawPath(path, skia.Paint(AntiAlias=True, Color=C((0, 0, 0), 255 * alpha), Style=skia.Paint.kStroke_Style,
-                                StrokeWidth=outline * 2, StrokeJoin=skia.Paint.kRound_Join))
-    c.drawPath(path, skia.Paint(AntiAlias=True, Color=C(col, 255 * alpha)))
+    if hollow:                                   # lettres creuses : seulement le trait, on voit à travers
+        c.drawPath(path, skia.Paint(AntiAlias=True, Color=C(col, 255 * alpha), Style=skia.Paint.kStroke_Style,
+                                    StrokeWidth=outline, StrokeJoin=skia.Paint.kRound_Join))
+    else:
+        c.drawPath(path, skia.Paint(AntiAlias=True, Color=C((0, 0, 0), 255 * alpha), Style=skia.Paint.kStroke_Style,
+                                    StrokeWidth=outline * 2, StrokeJoin=skia.Paint.kRound_Join))
+        c.drawPath(path, skia.Paint(AntiAlias=True, Color=C(col, 255 * alpha)))
     c.restore()
     return w * scale
 
@@ -634,6 +684,19 @@ def init():
     fy, fx = np.fft.fftfreq(H // 4)[:, None], np.fft.rfftfreq(W // 4)[None, :]
     f2 = fx * fx + fy * fy
     G["blur"] = (0.55 * np.exp(-2 * np.pi ** 2 * 2.4 ** 2 * f2) + 0.38 * np.exp(-2 * np.pi ** 2 * 10.0 ** 2 * f2))[:, :, None]
+    # l'éclair des gros chocs reste dans l'arène : le titre et les compteurs gardent leur fond noir
+    inside = (np.clip((qx - AX) / 24, 0, 1) * np.clip((AX + AWP - qx) / 24, 0, 1)
+              * np.clip((qy - AY) / 24, 0, 1) * np.clip((AY + AHP - qy) / 24, 0, 1))
+    G["flash_q"] = inside[:, :, None] * np.sqrt(G["amb"])
+    # feu de la bille : grille de calcul et bruit lisse périodique
+    n = 96
+    gy, gx = (np.mgrid[0:n, 0:n] + 0.5) / n * 2 - 1
+    G["fire_xy"], G["fire_cache"] = (gx, gy), {}
+    ky, kx = np.fft.fftfreq(128)[:, None] * 128, np.fft.rfftfreq(128)[None, :] * 128
+    nz = np.fft.irfft2(np.fft.rfft2(np.random.default_rng(5).standard_normal((128, 128)))
+                       * np.exp(-(kx * kx + ky * ky) / (2 * 3.2 ** 2)), s=(128, 128))
+    G["fire_nz"] = (nz - nz.min()) / (nz.max() - nz.min())
+    G["sampling"], G["plus"] = skia.SamplingOptions(skia.FilterMode.kLinear), skia.Paint(BlendMode=PLUS)
 
 
 def tongue(c, bx, by, tx, ty, w, col, alpha):
@@ -659,6 +722,39 @@ def glow_dot(c, x, y, r, col, alpha, col2=None):
     c.drawCircle(x, y, r, p)
 
 
+def tex(nz, u, v):
+    """bruit périodique lisse, lu en (u, v) quelconques (1 = une tuile)"""
+    m = nz.shape[0]
+    u, v = (u % 1.0) * m, (v % 1.0) * m
+    a, b = u - np.floor(u), v - np.floor(v)
+    i, j = np.floor(u).astype(int) % m, np.floor(v).astype(int) % m
+    i1, j1 = (i + 1) % m, (j + 1) % m
+    return (nz[j, i] * (1 - a) + nz[j, i1] * a) * (1 - b) + (nz[j1, i] * (1 - a) + nz[j1, i1] * a) * b
+
+
+def fire_image(t):
+    """le feu de la bille : une seule flamme qui serpente, creusée par un bruit qui monte, du rouge sombre au blanc"""
+    key, cache = round(t, 4), G["fire_cache"]
+    if key not in cache:
+        if len(cache) > 3:
+            cache.clear()
+        (x, y), nz = G["fire_xy"], G["fire_nz"]
+        h = np.clip((0.78 - y) / 1.62, 0, 1)                     # 0 au pied de la flamme, 1 à la pointe
+        axis = (0.22 * np.sin(y * 2.3 - t * 3.3) + 0.12 * np.sin(y * 4.6 + t * 4.7 + 1.3)) * h
+        turb = 0.62 * tex(nz, x * 0.20 + 0.05 * math.sin(t * 0.9), y * 0.20 + t * 0.34) \
+            + 0.38 * tex(nz, x * 0.45 + 0.37 - t * 0.05, y * 0.45 + t * 0.62 + 0.2)
+        body = np.clip(1 - ((x - axis) / (0.86 * (1 - h) ** 0.85 + 0.03)) ** 2, 0, 1)
+        foot = 0.55 + 0.45 * smooth(0.98 - y, 0.0, 0.5)             # le pied reste orangé : le cœur blanc est plus haut
+        i = np.clip(body ** 1.15 * (1.0 - 0.6 * h) * foot + (turb - 0.5) * (0.5 + 0.9 * h) * body ** 0.25, 0, 1)
+        arr = np.empty(i.shape + (4,), np.uint8)                 # B, V, R, A : l'ordre est imposé, comme partout
+        arr[:, :, 2] = smooth(i, 0.04, 0.42) * 255
+        arr[:, :, 1] = smooth(i, 0.26, 0.86) ** 1.15 * 255
+        arr[:, :, 0] = smooth(i, 0.72, 1.0) * 215
+        arr[:, :, 3] = 255
+        cache[key] = skia.Image.fromarray(arr, colorType=skia.kBGRA_8888_ColorType)
+    return cache[key]
+
+
 def draw_blaze(c, x, y, r, t, lean=(0.0, 0.0), hurt=0.0, cracks=0, white=0.0):
     """BLAZE : bille de verre fumé avec du feu vivant à l'intérieur. Ni œil ni visage."""
     c.save()
@@ -671,18 +767,11 @@ def draw_blaze(c, x, y, r, t, lean=(0.0, 0.0), hurt=0.0, cracks=0, white=0.0):
     body = skia.Paint(AntiAlias=True)
     body.setShader(skia.GradientShader.MakeRadial((0, r * 0.25), r * 1.25, [C((120, 40, 8)), C((46, 12, 6)), C((14, 4, 8))], [0.0, 0.55, 1.0]))
     c.drawCircle(0, 0, r, body)
-    glow_dot(c, 0, r * 0.38, r * 0.9, (255, 190, 70), 230, (255, 90, 10))        # braise au fond de la bille
-    lx, ly = lean
-    for j in range(7):                           # langues de feu, penchées vers l'arrière de la course
-        ph = j * 2.399
-        bx = (-0.62 + 1.24 * j / 6) * r
-        mid = 1 - abs(bx) / r
-        hgt = r * (0.75 + 0.75 * mid) * (0.80 + 0.20 * math.sin(t * (9.0 + 1.7 * (j % 4)) + ph))
-        sway = math.sin(t * (6.0 + 1.3 * (j % 3)) + 2 * ph) * r * 0.16
-        by = r * 0.55
-        tx, ty, wd = bx * 0.6 + sway + lx * r * 0.35, by - hgt + ly * r * 0.3, r * (0.46 + 0.08 * math.sin(t * 9 + ph))
-        for s, col, al in ((1.0, (255, 70, 12), 170), (0.72, (255, 160, 30), 190), (0.42, (255, 240, 150), 220)):
-            tongue(c, bx, by, bx + (tx - bx) * s, by + (ty - by) * s, wd * s, col, al)
+    c.save()                                     # le feu, penché vers l'arrière de la course
+    c.rotate(math.degrees(math.atan2(0.55 * lean[0], 1 - 0.55 * lean[1])))
+    glow_dot(c, 0, r * 0.45, r * 0.85, (255, 150, 50), 110, (255, 70, 10))
+    c.drawImageRect(fire_image(t), skia.Rect.MakeLTRB(-r, -r, r, r), G["sampling"], G["plus"])
+    c.restore()
     edge = skia.Paint(AntiAlias=True)            # le bord de la sphère s'assombrit : volume du verre
     edge.setShader(skia.GradientShader.MakeRadial((0, 0), r, [C((0, 0, 0), 0), C((0, 0, 0), 0), C((0, 0, 10), 175)], [0.0, 0.62, 1.0]))
     c.drawCircle(0, 0, r, edge)
@@ -768,7 +857,7 @@ def draw_foe(c, row, hx, hy, t):
     dark = mix(col * 0.22, WHITE, lit * 0.8)
     path = G["shape"][kind]
     if burn > 0:
-        glow_dot(c, x, y, r * 1.9, (255, 110, 20), 120, (255, 60, 0))
+        glow_dot(c, x, y, r * 1.9, (255, 110, 20), 55 if kind == "boss" else 120, (255, 60, 0))
     if kind == "fast" or rush:                   # sillage : deux copies qui s'effacent derrière
         for j in (2, 1):
             c.save()
@@ -820,19 +909,22 @@ def draw_foe(c, row, hx, hy, t):
             c.scale(k, k)
             c.drawPath(G["shape"]["armor"], fill)
     c.restore()
-    if burn > 0:                                 # il brûle : flammes par-dessus
-        for j in range(3):
+    if burn > 0:                                 # il brûle : flammes par-dessus (petites et légères sur le boss)
+        big = kind == "boss"
+        n, k, al = (5, 0.40, 0.45) if big else (3, 1.0, 1.0)
+        for j in range(n):
             ph = uid * 1.7 + j * 2.1
-            bx, by = x + (j - 1) * r * 0.45, y + r * 0.15
-            h = r * (1.15 + 0.35 * math.sin(t * 13 + ph)) * (1.25 if j == 1 else 0.9)
-            sway = math.sin(t * 8 + ph) * r * 0.25
-            tongue(c, bx, by, bx + sway, by - h, r * 0.62, (255, 80, 12), 170)
-            tongue(c, bx, by, bx + sway * 0.7, by - h * 0.62, r * 0.38, (255, 200, 60), 200)
+            bx = x + (j - (n - 1) / 2) * r * (0.34 if big else 0.45)
+            by = y + r * ((0.30 - 0.35 * (j % 2)) if big else 0.15)
+            h = r * k * (1.15 + 0.35 * math.sin(t * 13 + ph)) * (1.25 if j == n // 2 else 0.9)
+            sway = math.sin(t * 8 + ph) * r * 0.25 * k
+            tongue(c, bx, by, bx + sway, by - h, r * 0.62 * k, (255, 80, 12), 170 * al)
+            tongue(c, bx, by, bx + sway * 0.7, by - h * 0.62, r * 0.38 * k, (255, 200, 60), 200 * al)
     if kind == "boss":                           # sa vie, au-dessus de lui
-        bw, by = r * 1.7, max(AY + 18, y - r - 34)
-        box = skia.Rect.MakeLTRB(x - bw / 2, by, x + bw / 2, by + 16)
-        c.drawRRect(skia.RRect.MakeRectXY(box, 8, 8), skia.Paint(AntiAlias=True, Color=C((0, 0, 0), 210)))
-        c.drawRRect(skia.RRect.MakeRectXY(skia.Rect.MakeLTRB(x - bw / 2 + 3, by + 3, x - bw / 2 + 3 + (bw - 6) * hpq, by + 13), 5, 5),
+        bw, by = r * 1.7, max(AY + 18, y - r - 52)
+        box = skia.Rect.MakeLTRB(x - bw / 2, by, x + bw / 2, by + 32)
+        c.drawRRect(skia.RRect.MakeRectXY(box, 12, 12), skia.Paint(AntiAlias=True, Color=C((0, 0, 0), 210)))
+        c.drawRRect(skia.RRect.MakeRectXY(skia.Rect.MakeLTRB(x - bw / 2 + 4, by + 4, x - bw / 2 + 4 + (bw - 8) * hpq, by + 28), 8, 8),
                     skia.Paint(AntiAlias=True, Color=C(mix(col, WHITE, 0.35))))
 
 
@@ -871,23 +963,28 @@ def draw_particles(c, sh, f):
 def draw_banner(c, sh, w, a):
     """annonce d'une vague, en grand dans l'arène, sous les combattants"""
     boss = "boss" in ws.wave_def(w)
-    dur = 1.7 if boss else 1.15
+    dur = 1.0 if boss else 1.15
     if a >= dur:
         return
-    al = min(1.0, a / 0.06) * float(1 - smooth(a, dur - 0.35, dur)) * 0.92
-    pop, y = 1 + 0.6 * math.exp(-10 * a), AY + 230
-    if boss:
-        text(c, "BOSS", CX, y, 230, mix(FOES["boss"]["col"], WHITE, 0.35 + 0.35 * math.sin(a * 30)), 10, pop, al)
-        text(c, f"WAVE {w}", CX, y + 170, 80, WHITE, 7, 1.0, al)
+    al = min(1.0, a / 0.06) * float(1 - smooth(a, dur - 0.35, dur))
+    y = AY + 230
+    if boss:                                     # lettres creuses : une seconde, et le combat reste visible à travers
+        text(c, "BOSS", CX, y, 210, mix(FOES["boss"]["col"], WHITE, 0.35 + 0.35 * math.sin(a * 30)), 7,
+             1 + 0.3 * math.exp(-10 * a), al * 0.85, hollow=True)
     else:
-        text(c, f"WAVE {w}", CX, y, 160, wave_col(w), 9, pop, al)
+        text(c, f"WAVE {w}", CX, y, 160, wave_col(w), 9, 1 + 0.6 * math.exp(-10 * a), al * 0.92)
         new = sh.new_kinds.get(w)
         if new:
-            text(c, "+ " + FOES[new]["name"], CX, y + 140, 76, FOES[new]["col"], 7, 1.0, al)
+            text(c, "+ " + FOES[new]["name"], CX, y + 140, 76, FOES[new]["col"], 7, 1.0, al * 0.92)
 
 
 def draw_hud(c, sh, f, s, tk):
-    """toujours visibles, hors des zones de TikTok : le titre, la vague en gros, la vie, les éliminations"""
+    """toujours visibles pendant le combat, hors des zones de TikTok : le titre, la vague en gros, la vie, les éliminations"""
+    alpha = 1.0 if tk <= 0 else float(1 - smooth(tk, T_BOARD - 0.1, T_BOARD + 0.25))   # ils laissent la place au classement
+    if alpha <= 0.003:
+        return
+    if alpha < 0.995:
+        c.saveLayer(skia.Rect.MakeLTRB(0, 140, W, 592), skia.Paint(Color=skia.Color(255, 255, 255, int(255 * alpha))))
     wave, hp, ratio = s["wave"], s["hp"], s["hp"] / sh.hp0
     aw, ak, ah, ae = (float(v[f]) for v in (sh.since_wave, sh.since_kill, sh.since_hurt, sh.since_heal))
     text(c, "How many waves", CX, 196, 64, WHITE, 7)
@@ -916,23 +1013,37 @@ def draw_hud(c, sh, f, s, tk):
     edge = mix(WHITE, RED, 0.5 + 0.5 * math.sin(f / FPS * 14)) if low else WHITE
     c.drawRRect(skia.RRect.MakeRectXY(skia.Rect.MakeLTRB(x0, y0, x1, y1), 14, 14),
                 skia.Paint(AntiAlias=True, Color=C(edge, 235 if low else 150), Style=skia.Paint.kStroke_Style, StrokeWidth=4 if low else 3))
-    text(c, f"HP {math.ceil(hp - 1e-6)}", (x0 + x1) / 2, (y0 + y1) / 2, 38, WHITE, 5, 1 + 0.25 * math.exp(-10 * ah))
+    text(c, f"{sh.ball} {math.ceil(hp - 1e-6)}", (x0 + x1) / 2, (y0 + y1) / 2, 38, WHITE, 5, 1 + 0.25 * math.exp(-10 * ah))
     text(c, "KILLS", 722, 548, 38, SOFT, 5)
     text(c, str(s["kills"]), 862, 546, 62, WHITE, 6, 1 + 0.22 * math.exp(-14 * ak))
+    if alpha < 0.995:
+        c.restore()
+
+
+def pastille(c, x, y, r, cols, alpha=1.0):
+    """un rond à la couleur d'une bille (STYLES) : pour celles qui ne sont pas encore dessinées"""
+    p = skia.Paint(AntiAlias=True)
+    p.setShader(skia.GradientShader.MakeRadial((x - r * 0.25, y - r * 0.3), r * 1.25,
+                                               [C(mix(cols[1], cols[0], 0.55), 255 * alpha), C(cols[1], 255 * alpha),
+                                                C(mix(cols[1], cols[2], 0.6), 255 * alpha)], [0.0, 0.5, 1.0]))
+    c.drawCircle(x, y, r, p)
+    c.drawCircle(x, y, r, skia.Paint(AntiAlias=True, Color=C(mix(cols[1], WHITE, 0.55), 230 * alpha),
+                                     Style=skia.Paint.kStroke_Style, StrokeWidth=3))
 
 
 def draw_board(c, sh, tk, t):
-    """fin : le classement apparaît, la bille prend sa place, les places vides attendent, puis « Who's next? »"""
+    """fin : le classement prend la place du titre et des compteurs, la bille tombe à sa place,
+    puis « Who's next? » et les billes qui restent. Tout tient hors des zones de TikTok."""
     a = float(smooth(tk, T_BOARD - 0.05, T_BOARD + 0.45))
     if a <= 0:
         return
-    c.drawRect(skia.Rect.MakeLTRB(0, 590, W, H), skia.Paint(Color=C((2, 2, 8), 215 * a)))
-    text(c, "LEADERBOARD", CX, 712, 76, WHITE, 8, 1.0, a)
+    c.drawRect(skia.Rect.MakeWH(W, H), skia.Paint(Color=C((2, 2, 8), 225 * a)))
+    text(c, "LEADERBOARD", CX, BOARD_Y, 76, WHITE, 8, 1.0, a)
     rows = sorted(sh.board["entries"], key=lambda e: (-e["wave"], -e["kills"]))
     mine = rows.index(sh.entry)
     qn = tk - T_NEXT
     for i in range(5):
-        y = 838 + 124 * i
+        y = ROW_Y + ROW_DY * i
         ai = a * float(smooth(tk, T_BOARD + 0.08 * i, T_BOARD + 0.4 + 0.08 * i))
         e = rows[i] if i < len(rows) else None
         q = (tk - (T_SLAM - 0.35)) / 0.35 if i == mine else 1.0       # la ligne du jour tombe à sa place
@@ -946,27 +1057,41 @@ def draw_board(c, sh, tk, t):
             text(c, "?", 262, y, 58, mix(SOFT, GOLD, wait), 6, 1 + 0.12 * wait, (0.45 + 0.5 * wait) * ai)
         if e is not None and q > 0:
             q = min(q, 1.0)
-            hit = math.exp(-6 * max(0.0, tk - T_SLAM)) if i == mine else 0.0
+            drop = 1 - q * q                     # chute qui accélère ; la ligne reste toujours entière à l'écran
+            hit = math.exp(-6 * (tk - T_SLAM)) if (i == mine and tk >= T_SLAM) else 0.0
+            al = min(1.0, q * 6) * ai
             cols = STYLES[e["ball"]]["cols"]
             c.save()
-            c.translate(CX, y)
-            c.scale(1 + 1.3 * (1 - q) ** 2, 1 + 1.3 * (1 - q) ** 2)
+            c.translate(CX, y - 20 * drop)
+            c.scale(1 + 0.16 * drop, 1 + 0.16 * drop)
             c.translate(-CX, -y)
-            al = min(1.0, q * 2.5) * ai
-            c.drawRRect(box, skia.Paint(AntiAlias=True, Color=C(mix(mix((14, 11, 28), cols[2], 0.22), WHITE, 0.8 * hit), 255 * al)))
-            c.drawRRect(box, skia.Paint(AntiAlias=True, Color=C(mix(GOLD if i == 0 else SOFT, WHITE, hit), 255 * al),
+            if al < 0.995:
+                c.saveLayer(skia.Rect.MakeLTRB(100, y - 64, 880, y + 64), skia.Paint(Color=skia.Color(255, 255, 255, int(255 * al))))
+            c.drawRRect(box, skia.Paint(AntiAlias=True, Color=C(mix(mix((14, 11, 28), cols[2], 0.22), WHITE, 0.8 * hit))))
+            c.drawRRect(box, skia.Paint(AntiAlias=True, Color=C(mix(GOLD if i == 0 else SOFT, WHITE, hit)),
                                         Style=skia.Paint.kStroke_Style, StrokeWidth=5 if i == 0 else 3))
-            text(c, str(i + 1), 164, y, 64, GOLD if i == 0 else WHITE, 6, 1 + 0.5 * hit, al)
-            if al > 0.9 and e["ball"] in HERO_DRAW:
+            text(c, str(i + 1), 164, y, 64, GOLD if i == 0 else WHITE, 6, 1 + 0.5 * hit)
+            if e["ball"] in HERO_DRAW:           # la vraie bille, dès le début de la chute
                 HERO_DRAW[e["ball"]](c, 262, y, 38, t + tk)
             else:
-                c.drawCircle(262, y, 38, skia.Paint(AntiAlias=True, Color=C(cols[1], 255 * al)))
-            text(c, e["ball"], 322, y, 58, WHITE, 6, 1.0, al, align=-1)
-            text(c, f"WAVE {e['wave']}", 846, y - 17, 48, GOLD, 6, 1.0, al, align=1)
-            text(c, f"{e['kills']} KILLS", 846, y + 30, 30, SOFT, 4, 1.0, al, align=1)
+                pastille(c, 262, y, 38, cols)
+            text(c, e["ball"], 322, y, 58, WHITE, 6, align=-1)
+            text(c, f"WAVE {e['wave']}", 846, y - 17, 48, GOLD, 6, align=1)
+            text(c, f"{e['kills']} KILLS", 846, y + 30, 30, SOFT, 4, align=1)
+            if al < 0.995:
+                c.restore()
             c.restore()
     if qn > 0:
-        text(c, "Who's next?", CX, 1452, 96, GOLD, 9, 1 + 0.5 * math.exp(-9 * qn) + 0.03 * math.sin(qn * 6), min(1.0, qn / 0.08))
+        text(c, "Who's next?", CX, NEXT_Y, 96, GOLD, 9, 1 + 0.5 * math.exp(-9 * qn) + 0.03 * math.sin(qn * 6), min(1.0, qn / 0.08))
+        done = {e["ball"] for e in sh.board["entries"]}
+        for j, name in enumerate(b for b in ws.BALLS if b not in done):      # celles qui n'ont pas encore joué
+            qj = qn - 0.02 - 0.02 * j
+            if qj <= 0:
+                continue
+            x, y, al = GRID_X[j % 3], GRID_Y + GRID_DY * (j // 3), min(1.0, qj / 0.08)
+            pastille(c, x, y, 38 * (1 + 0.35 * math.exp(-10 * qj)), STYLES[name]["cols"], al)
+            size = min(40.0, 40.0 * 268 / font(40).measureText(name))
+            text(c, name, x, y + 66, size, WHITE, 6, 1.0, al)
 
 
 def frame(f):
@@ -979,8 +1104,7 @@ def frame(f):
     whole = f < sh.thaw                          # la bille reste entière jusqu'à la fin de la pause
     wave, ratio = s["wave"], s["hp"] / sh.hp0
     hx, hy, hr = AX + s["x"] * SC, AY + s["y"] * SC, s["r"] * SC
-    sp = math.hypot(s["vx"], s["vy"]) or 1.0
-    lean = (-s["vx"] / sp, -s["vy"] / sp)
+    lean = (float(sh.lean[f, 0]), float(sh.lean[f, 1]))
     heat = min(1.0, (wave - 1) / 8)              # la tension monte avec les vagues
     danger = float(np.clip((0.35 - ratio) / 0.35, 0, 1)) if tk < 0 else 0.0
     fire = 1.0 if tk <= 0 else float(1 - smooth(tk, (sh.thaw - sh.over) / FPS, 1.7))
@@ -1042,7 +1166,7 @@ def frame(f):
     glow += G["amb"] * amb[None, None, :] * ((0.035 + 0.04 * heat) * fire)
     fl = float(sh.flash[f])
     if fl > 0.004:
-        glow += G["amb"] * (255 * fl)
+        glow += G["flash_q"] * (255 * fl)
     glow = np.clip(glow, 0, 255).astype(np.float32)
     g = np.repeat(glow, 4, 0)
     cs = np.cumsum(np.concatenate([np.repeat(g[:1], 2, 0), g, np.repeat(g[-1:], 2, 0)]), 0)
@@ -1113,8 +1237,8 @@ def main():
         print(f"Son écrit : {a.wav} ({len(st) / SR:.3f} s)")
         print(f"  crête {20 * math.log10(info['peak']):.2f} dB, {info['clipped']} échantillon saturé, limiteur "
               f"{info['limit_db']:.1f} dB au plus, actif {100 * info['limit_active']:.2f} % du temps")
-        print(f"  niveau moyen {info['rms']:.1f} dB, première seconde {info['first_second']:.1f} dB, "
-              f"pause de la défaite {info['pause']:.1f} dB, classement {info['end']:.1f} dB")
+        print(f"  niveau moyen {info['rms']:.1f} dB, première seconde {info['first_second']:.1f} dB, pause de la défaite "
+              f"{info['pause']:.1f} dB, « Who's next? » {info['end']:.1f} dB, dernière demi-seconde {info['last']:.1f} dB")
         print("  niveau par vague (dB) : " + "  ".join(f"{j + 1}: {v:.1f}" for j, v in enumerate(info["waves"])))
     if a.frames:
         os.makedirs(a.frames_dir, exist_ok=True)
