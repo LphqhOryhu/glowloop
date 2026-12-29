@@ -1,3 +1,6 @@
+# marble_race.py : pymunk, pygame-ce, numpy
+# marble_race_v2.py : pymunk, skia-python, numpy
 pymunk>=7
 pygame-ce
 numpy
+skia-python
