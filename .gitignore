@@ -1,0 +1,11 @@
+# environnement Python
+.venv/
+__pycache__/
+*.pyc
+
+# rendus : les vidéos générées ne sont pas versionnées,
+# sauf l'original de référence à battre
+*.mp4
+!double-drop/barriers_x2.mp4
+*.wav
+still_*.jpg
