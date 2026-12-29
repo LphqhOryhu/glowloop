@@ -55,11 +55,9 @@ Toutes les vidéos ne sont pas forcément dans ce dossier : `barriers_x2.mp4` es
 
 ## Installation sous Windows
 
-Il faut Python et ffmpeg. Dans PowerShell, depuis ce dossier :
+Il faut Python. Dans PowerShell, depuis ce dossier :
 
 ```powershell
-winget install Gyan.FFmpeg      # puis rouvrir le terminal
-ffmpeg -version                 # doit répondre
 py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install pygame-ce numpy pymunk skia-python pillow
 ```
