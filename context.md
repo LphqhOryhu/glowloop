@@ -1,6 +1,6 @@
 # Contexte du projet Glowloop
 
-À lire en premier. Ce fichier s'adresse à un Claude qui découvre le projet. État au 29 décembre 2026, vers 11 h (heure de Paris).
+À lire en premier, avec `CLAUDE.md` qui fixe les règles de travail. Ce fichier s'adresse à un Claude qui découvre le projet. État au 29 décembre 2026, vers 12 h 30 (heure de Paris).
 
 ## Objectif
 
@@ -10,19 +10,16 @@ Faire le maximum de vues sur TikTok avec le compte **@glowloop**, grâce à des 
 - Hugo, à qui appartient le projet, parle français : lui répondre en français, et ne jamais utiliser le tiret cadratin.
 - L'identité (couleurs, police, ton, bios) est dans `brand-kit/kit_identite.md`. En bref : fond presque noir, éléments néon avec halo, titres blancs à contour noir en Inter ExtraBold.
 
-## Premier travail prévu
+## Où en est le projet
 
-Faire une **version 2 de `double-drop/double_drop.py` dans un nouveau fichier** (par exemple `double-drop/double_drop_v2.py`), sans modifier l'original. Hugo veut comparer les deux.
+**Barrières V2 : terminée et validée par Hugo le 29/12. Ne plus la modifier.**
 
-- 30 à 40 s, avec un rythme lisible
-- grosse casse dès la première seconde, sans introduction
-- rendu plus beau : lumière, particules, impacts, sons synchronisés
-- textes lisibles sur téléphone, hors des zones couvertes par les boutons TikTok
-- une fin qui reboucle sur le début
-- générer la vidéo, extraire des images, les regarder et corriger ce qui est moche avant de la montrer
-- dire à Hugo ce qui a changé et pourquoi
+- script : `double-drop/double_drop_v2.py` (skia + numpy). L'original `double_drop.py` est intact.
+- 8 paliers de 32 à 4096, 33,6 s, boucle image et son, graine 0
+- rendu sur la machine Linux, vérifié par Hugo : `python double_drop_v2.py --seed 0 --out double_drop_v2.mp4`
+- contrôle sans ffmpeg : `--frames 0,0.3,1,3,slam,last` (images PNG) et `--wav son.wav`
 
-Faire cette seule vidéo d'abord, pas toutes les autres. L'original à battre est `double-drop/barriers_x2.mp4` (62,9 s).
+**Prochaine mission : wave-survival.** Attendre le brief de Hugo avant de commencer.
 
 ## Résultats des vidéos publiées
 
