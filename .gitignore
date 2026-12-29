@@ -9,3 +9,6 @@ __pycache__/
 !double-drop/barriers_x2.mp4
 *.wav
 still_*.jpg
+
+# images de contrôle de double_drop_v2.py --frames
+frames_v2/

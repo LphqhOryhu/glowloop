@@ -1,2 +1,5 @@
+# double_drop.py (version d'origine)
 pygame-ce
-numpy
+# double_drop_v2.py
+numpy==2.6.0
+skia-python==144.1
