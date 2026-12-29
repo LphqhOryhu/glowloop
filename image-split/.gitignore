@@ -1,0 +1,3 @@
+# sorties de image_split.py : images de contrôle et planches (les mp4 et wav sont déjà ignorés à la racine)
+frames_*/
+*_preview.png
