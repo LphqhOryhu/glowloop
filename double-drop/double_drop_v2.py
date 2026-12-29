@@ -23,6 +23,7 @@ import argparse
 import colorsys
 import math
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -49,7 +50,7 @@ TIERS = [32, 64, 128, 256, 512, 1024, 2048, 4096]     # barrières cassées à c
 NT = len(TIERS)
 PLOW_BEATS = [4, 5, 6, 8, 10, 13, 17, 24]             # durée de chaque traversée, en temps
 AIR_BEATS, SLOW_BEATS, LOOP_BEATS = 2, 3, 3           # rebond normal, ralenti avant le dernier, retour au début
-CUT_BEATS = 0.5                  # la vidéo commence un demi-temps après le premier impact
+CUT_BEATS = 0.75                 # la vidéo commence en pleine casse, 0,08 s avant une barrière lourde
 REFILL_BEATS = 1.0               # le cadre se remplit un temps après l'impact final
 SPACING = [44, 36, 27, 20, 14, 9.5, 6.5, 4.6]         # écart entre barrières (px) : la vue recule à chaque palier
 BURST_PX = [200, 220, 240, 260, 280, 300, 330, 1300]  # épaisseur cassée d'un coup à l'atterrissage
@@ -57,7 +58,7 @@ BOUNCE_H = [200, 205, 210, 220, 230, 240, 330, 300]   # hauteur du rebond qui su
 TIER_HUE = [0.50, 0.58, 0.68, 0.78, 0.88, 0.97, 0.06, 0.125]   # du froid au chaud, or pour le dernier
 TIER_SAT = [0.72, 0.70, 0.60, 0.62, 0.68, 0.72, 0.72, 0.66]
 NUM_SIZE = [150, 162, 174, 186, 198, 212, 226, 240]   # le compteur grossit à chaque palier
-PART_PER_BAR = [7, 6, 5, 4.2, 3.6, 3.4, 3.6, 4.4]     # débris par barrière
+PART_PER_BAR = [11, 8.5, 6.5, 5, 4.2, 3.8, 3.8, 4.6]   # débris par barrière
 SHARD_P = [0.50, 0.45, 0.40, 0.33, 0.26, 0.20, 0.15, 0.12]
 
 # zones couvertes par l'interface de TikTok : aucun texte important dedans
@@ -192,7 +193,7 @@ class Timeline:
                 t = self.land[k] + m * self.beat
                 i = int(np.clip(np.searchsorted(self.break_t, t), self.first[k], self.first[k + 1] - 1))
                 whole = abs(m - round(m)) < 1e-6
-                lvl = 2 if whole and int(round(m)) % 2 == 0 else 1
+                lvl = 2 if whole and int(round(m)) % 2 == 1 else 1
                 self.heavy.append((float(self.break_t[i]), i, k, lvl))
                 self.heavy_lvl[i] = lvl
                 m += 0.5 if (k >= NT - 2 and m >= PLOW_BEATS[k] - 8) else 1.0      # roulement sur la fin
@@ -331,20 +332,21 @@ class Timeline:
 
         # chaque barrière cassée
         n = np.floor(np.array(PART_PER_BAR)[self.k_of] + rng.random(self.total)).astype(int)
-        n += 10 * (self.heavy_lvl == 2) + 5 * (self.heavy_lvl == 1)
+        n += (14 + 3 * self.k_of) * (self.heavy_lvl == 2) + (6 + self.k_of) * (self.heavy_lvl == 1)
         idx = np.repeat(np.arange(self.total), n)
         m, kk = len(idx), self.k_of[idx]
         side = rng.choice([-1.0, 1.0], m)
         fountain = rng.random(m) < 0.7
         ang = rng.uniform(-1.15, 1.15, m)
-        spd = rng.uniform(260, 820, m) * (1 + 0.10 * kk)
+        spd = rng.uniform(300, 950, m) * (1 + 0.10 * kk)
         shard = rng.random(m) < np.array(SHARD_P)[kk]
         rgb = self.bar_rgb[idx]
         rgb = rgb + (255 - rgb) * (np.where(shard, 0.1, 0.5) * rng.random(m))[:, None]
         emit(self.break_t[idx] + rng.uniform(0, 0.012, m), self.break_x[idx] + side * rng.uniform(6, 44, m),
              np.where(fountain, np.sin(ang) * spd, side * rng.uniform(280, 900, m)),
              np.where(fountain, -np.cos(ang) * spd, -rng.uniform(40, 380, m)),
-             rng.uniform(0.35, 0.85, m), np.where(shard, rng.uniform(5, 11, m), rng.uniform(2.2, 4.5, m)), shard, rgb)
+             rng.uniform(0.35, 0.85, m) + 0.03 * kk,
+             np.where(shard, rng.uniform(5, 11, m) * (1.5 - 0.07 * kk), rng.uniform(2.2, 4.5, m)), shard, rgb)
         # atterrissages, rebonds, impact final
         for k in range(NT):
             t, x, col = self.land[k], float(self.x(self.land[k])), TIER_RGB[k]
@@ -352,7 +354,7 @@ class Timeline:
                 burst(t, x, 420, GOLD, 300, 2300, 200, (0.6, 1.5), (4, 10), 1.5, 0.3, 0.6)
                 burst(t, x, 160, HOT, 200, 1200, 100, (0.4, 1.0), (3, 6), None, 0.0, 0.8)
             else:
-                burst(t, x, 36 + 14 * k, col, 300, 900 + 120 * k, 120, (0.4, 1.0), (3, 8), 1.5, 0.35)
+                burst(t, x, 44 + 16 * k, col, 350, 1100 + 130 * k, 140, (0.45, 1.05), (4, 10), 1.5, 0.4)
             t, x = self.bounce[k], float(self.x(self.bounce[k]))
             if k == NT - 1:
                 burst(t, x, 420, None, 300, 1700, 450, (0.9, 1.9), (4, 10), None, 0.5, 0.15)
@@ -401,7 +403,8 @@ PROGS = [  # suites d'accords (demi-tons depuis le la)
 ]
 DOM = (-5, -1, 2, 5)             # dominante : appelle le retour au premier accord, donc la boucle
 SUS = (-5, 0, 2, 7)              # accord suspendu, juste avant le silence
-TG = [0.50, 0.56, 0.62, 0.69, 0.76, 0.84, 0.92, 1.00]      # le son monte à chaque palier
+TG = [0.66, 0.71, 0.76, 0.81, 0.86, 0.91, 0.96, 1.00]      # timbre et dosage des couches à chaque palier
+STEP_DB = 0.75                   # hausse du niveau d'un palier au suivant, mesurée sur le mixage et imposée
 
 
 def pluck(freq, dur=0.7, dec=6.0, bright=1.0):
@@ -459,7 +462,7 @@ def limiter(st, thr, blk=32):
     gs = sum(wi * np.roll(g, j - 6) for j, wi in enumerate(w / w.sum()))
     xp = (np.arange(-1, nb + 1) + 0.5) * blk
     gi = np.interp(np.arange(n), xp, np.concatenate([gs[-1:], gs, gs[:1]]))
-    return st * gi[:, None], float(gi.min())
+    return st * gi[:, None], float(gi.min()), float((gi < 0.89).mean())
 
 
 def build_audio(tl, seed):
@@ -492,7 +495,16 @@ def build_audio(tl, seed):
         ticks.append(nz * 0.8 + np.sin(2 * np.pi * (2600 + 420 * j) * tt) * np.exp(-tt * 260) * 0.5)
     thud = sweep(145, 55, 0.25, 14, 30)
     crunch = noise(0.16, 30, 600, 6000, 7)
+    knock = noise(0.06, 70, 300, 2500, 9)
     hiss = [band(np.random.default_rng(s).standard_normal(n), 3000, 16000) for s in (21, 22)]
+    # grésillement continu : suit le nombre de barrières cassées par seconde
+    bins = int(round(tl.D * 100))
+    hist = np.bincount((tl.break_t * 100).astype(int), minlength=bins)[:bins] * 100.0
+    win = np.hanning(9)
+    rate = np.convolve(np.concatenate([hist[-4:], hist, hist[:4]]), win / win.sum(), "valid")
+    crackle = np.interp(np.arange(n) / SR, (np.arange(bins) + 0.5) / 100, np.sqrt(rate / 900.0), period=tl.D) * 0.05
+    L += hiss[0] * crackle
+    R += hiss[1] * crackle
 
     for k in range(NT):
         p0, T, nb, gk = tl.land[k], tl.T[k], PLOW_BEATS[k], TG[k]
@@ -545,42 +557,45 @@ def build_audio(tl, seed):
         if k >= 4:
             for buf, hs in ((L, hiss[0]), (R, hiss[1])):
                 add(buf, hs[:m] * (t / T) ** 2.5 * env, p0, 0.02 + 0.01 * (k - 4))
+        # barrières lourdes : un coup sourd et une note claire sur chaque temps
+        for th, i, kk, lvl in tl.heavy:
+            if kk == k:
+                add(low, thud, th, (0.20 + 0.022 * k) * (1.0 if lvl == 2 else 0.6))
+                pan(knock, th, 0.16 * gk * (1.0 if lvl == 2 else 0.6), tl.break_x[i])
+                if lvl == 2:
+                    root = chord_at(k, int((th - p0) / (4 * b)))[0]
+                    pan(pluck(key * 2 ** ((root + 24) / 12), dur=0.5, dec=9, bright=1.4), th, 0.13 * gk, tl.break_x[i])
         # atterrissage
         x0 = float(tl.x(p0))
         if k == NT - 1:                                             # la plus grosse casse, après le silence
-            add(low, sweep(150, 38, 1.8, 2.2, 14, 2.5), p0, 0.95)
-            add(low, sweep(300, 76, 0.9, 5.0, 18, 1.5), p0, 0.35)
+            add(low, sweep(150, 38, 1.8, 2.2, 14, 2.5), p0, 0.66)
+            add(low, sweep(300, 76, 0.9, 5.0, 18, 1.5), p0, 0.28)
             crash = noise(1.6, 2.6, 1500, 15000, 11)
             add(L, crash, p0, 0.34)
             add(R, noise(1.6, 2.6, 1500, 15000, 12), p0, 0.34)
             for j, sm in enumerate((-12, 0, 3, 7, 12, 15, 19, 24)):
                 pan(pluck(key * 2 ** (sm / 12), dur=2.6, dec=1.7, bright=1.6), p0 + j * 0.004, 0.15)
         else:
-            pan(crunch, p0, 0.14 + 0.03 * k, x0)
-            add(low, thud, p0, 0.26 + 0.045 * k)
+            pan(crunch, p0, 0.19 + 0.03 * k, x0)
+            add(low, thud, p0, 0.25 + 0.03 * k)
+            pan(knock, p0, 0.2 + 0.02 * k, x0)
             root = chord_at(k, 0)[0]
             sig = pluck(key / 2 * 2 ** (root / 12), dur=1.2, dec=2.5)
             add(low, sig, p0, 0.16 + 0.02 * k)
         # rebond, de plus en plus lourd
         e, power = tl.bounce[k], (k + 1) / NT
         if k == NT - 1:                                             # impact final : dominante, puis le cadre se remplit
-            add(low, sweep(165, 45, 1.5, 2.6, 16, 2.2), e, 0.90)
+            add(low, sweep(165, 45, 1.5, 2.6, 16, 2.2), e, 0.60)
             add(L, noise(1.3, 3.0, 1800, 15000, 13), e, 0.30)
             add(R, noise(1.3, 3.0, 1800, 15000, 14), e, 0.30)
             for j, sm in enumerate((-17, -5, -1, 2, 5, 7, 11, 14)):
                 pan(pluck(key * 2 ** (sm / 12), dur=2.0, dec=2.2, bright=1.5), e + j * 0.004, 0.14)
         else:
             ch = SUS if k == NT - 2 else prog[(k + 1) % 4]
-            add(low, sweep(200 + 60 * power, 48, 0.5 + 0.7 * power, 9 - 5 * power), e, 0.35 + 0.5 * power)
+            add(low, sweep(200 + 60 * power, 48, 0.5 + 0.7 * power, 9 - 5 * power), e, 0.30 + 0.32 * power)
             pan(noise(0.05, 90, 800, 9000, 3), e, 0.10 + 0.08 * power)
             for j, sm in enumerate(ch):
                 pan(pluck(key * 2 ** (sm / 12), dur=1.4, dec=3), e + j * 0.012, 0.09 + 0.07 * power)
-    # barrières lourdes : un coup sourd et une note claire sur chaque temps
-    for t, i, k, lvl in tl.heavy:
-        add(low, thud, t, (0.20 + 0.035 * k) * (1.0 if lvl == 2 else 0.6))
-        if lvl == 2:
-            root = chord_at(k, int((t - tl.land[k]) / (4 * b)))[0]
-            pan(pluck(key * 2 ** ((root + 24) / 12), dur=0.5, dec=9, bright=1.4), t, 0.10 * TG[k], tl.break_x[i])
     # le cadre se remplit : glissando montant, puis levée vers le premier accord
     m = int(SR * 0.14)
     t = np.arange(m) / SR
@@ -593,14 +608,7 @@ def build_audio(tl, seed):
         pan(pluck(key * 2 ** (sm / 12), dur=0.5, dec=8), tl.refill + j * g16, 0.07 + 0.012 * j)
     for th in tl.wall_hits:
         pan(pluck(key * 2, dur=0.15, dec=30), th, 0.04, float(tl.x(th)))
-    # grésillement continu : suit le nombre de barrières cassées par seconde
-    bins = int(round(tl.D * 100))
-    hist = np.bincount((tl.break_t * 100).astype(int), minlength=bins)[:bins] * 100.0
-    win = np.hanning(9)
-    rate = np.convolve(np.concatenate([hist[-4:], hist, hist[:4]]), win / win.sum(), "valid")
-    env = np.interp(np.arange(n) / SR, (np.arange(bins) + 0.5) / 100, np.sqrt(rate / 900.0), period=tl.D)
-    L += hiss[0] * env * 0.05
-    R += hiss[1] * env * 0.05
+    low = np.tanh(low)                            # les plus gros coups graves sont arrondis, jamais écrêtés
     # réverbération par convolution circulaire (les graves restent secs) : la queue du son revient au début
     ir_len = int(SR * 1.4)
     tt = np.arange(ir_len) / SR
@@ -618,13 +626,28 @@ def build_audio(tl, seed):
     duck[a1:a2] = 0.0
     duck[a2 - 48:a2] = np.linspace(0, 1, 48)
     st *= duck[:, None]
+    # montée régulière : on mesure chaque palier dans la bande qu'un téléphone restitue (200 Hz à 8 kHz),
+    # puis un gain lent le place STEP_DB au-dessus du précédent. Les transitions tombent sur les impacts.
+    sp, fr = np.fft.rfft(st.mean(1)), np.fft.rfftfreq(n, 1 / SR)
+    mid = np.fft.irfft(sp * ((fr >= 200) & (fr < 8000)), n)
+    lev = [math.sqrt(float(np.mean(mid[int((tl.land[k] + 0.3) * SR):int(tl.bounce[k] * SR)] ** 2))) for k in range(NT)]
+    corr = [float(np.clip(lev[0] * 10 ** (STEP_DB * k / 20) / lev[k], 0.7, 1.6)) for k in range(NT)]
+    gain = np.repeat(corr, np.diff(np.concatenate([(tl.land * SR).astype(int), [n]])))
+    ramp = np.hanning(int(0.06 * SR))
+    gain = np.fft.irfft(np.fft.rfft(gain) * np.fft.rfft(np.roll(np.concatenate([ramp / ramp.sum(), np.zeros(n - len(ramp))]), -len(ramp) // 2)), n)
+    st *= gain[:, None]
     peak0 = float(np.abs(st).max())
-    thr = peak0 * 10 ** (-3 / 20)                 # au plus 3 dB de réduction, sur les plus gros coups seulement
-    st, gmin = limiter(st, thr)
+    thr = peak0 * 10 ** (-6 / 20)                 # au plus 6 dB de réduction, sur les plus gros coups seulement
+    st, gmin, active = limiter(st, thr)
     st *= 0.89 / thr                              # crête à -1 dB : aucune saturation
+    mid = np.fft.irfft(np.fft.rfft(st.mean(1)) * ((fr >= 200) & (fr < 8000)), n)
+    tiers = [20 * math.log10(math.sqrt(float(np.mean(mid[int((tl.land[k] + 0.3) * SR):int(tl.bounce[k] * SR)] ** 2))))
+             for k in range(NT)]
+    sil = st[int((tl.bounce[NT - 2] + 0.36) * SR):int(tl.slam * SR) - 60]
     st = np.roll(st, -int(round(tl.cut * SR)), 0)  # l'échantillon 0 est la première image
     info = {"peak": float(np.abs(st).max()), "clipped": int((np.abs(st) >= 0.999).sum()),
-            "limit_db": 20 * math.log10(gmin), "silence": (tl.video_time(tl.bounce[NT - 2]) + 0.35, tl.video_time(tl.slam))}
+            "limit_db": 20 * math.log10(gmin), "limit_active": active, "tiers": tiers,
+            "silence_peak": float(np.abs(sil).max()), "first_second": 20 * math.log10(math.sqrt(float(np.mean(st[:SR] ** 2))))}
     return st, info
 
 
@@ -667,17 +690,24 @@ def font(size):
 def text(c, s, cx, cy, size, col=(255, 255, 255), outline=7, scale=1.0, alpha=1.0):
     """texte centré sur (cx, cy), contour noir, agrandi autour de son centre"""
     f = font(size)
-    key = ("blob", s, size)
-    if key not in G:
-        G[key] = (skia.TextBlob.MakeFromString(s, f), f.measureText(s), f.getMetrics().fCapHeight)
-    blob, w, cap = G[key]
+    key = ("path", s, round(size, 2))
+    if key not in G:                             # le texte devient un tracé : mêmes contours sur tous les systèmes
+        glyphs = f.textToGlyphs(s)
+        path, x = skia.Path(), 0.0
+        for gid, adv in zip(glyphs, f.getWidths(glyphs)):
+            gp = f.getPath(gid)
+            if gp is not None:
+                path.addPath(gp, x, 0)
+            x += adv
+        G[key] = (path, x, f.getMetrics().fCapHeight)
+    path, w, cap = G[key]
     c.save()
     c.translate(cx, cy)
     c.scale(scale, scale)
-    p = skia.Paint(AntiAlias=True, Color=C((0, 0, 0), 255 * alpha), Style=skia.Paint.kStroke_Style,
-                   StrokeWidth=outline * 2, StrokeJoin=skia.Paint.kRound_Join)
-    c.drawTextBlob(blob, -w / 2, cap / 2, p)
-    c.drawTextBlob(blob, -w / 2, cap / 2, skia.Paint(AntiAlias=True, Color=C(col, 255 * alpha)))
+    c.translate(-w / 2, cap / 2)
+    c.drawPath(path, skia.Paint(AntiAlias=True, Color=C((0, 0, 0), 255 * alpha), Style=skia.Paint.kStroke_Style,
+                                StrokeWidth=outline * 2, StrokeJoin=skia.Paint.kRound_Join))
+    c.drawPath(path, skia.Paint(AntiAlias=True, Color=C(col, 255 * alpha)))
     c.restore()
     return w * scale
 
@@ -703,7 +733,9 @@ def init(seed, duration, title):
     G["mask"] = (ms.toarray()[:, :, 3:4] / 255.0).astype(np.float32)
     G["scene"] = np.zeros((H, W, 4), np.uint8)
     G["out"] = np.zeros((H, W, 4), np.uint8)
-    G["s_scene"], G["s_out"] = skia.Surface(G["scene"]), skia.Surface(G["out"])
+    # l'ordre des octets (B, V, R, A) est imposé : l'ordre par défaut de skia dépend du système
+    fmt = dict(colorType=skia.kBGRA_8888_ColorType, alphaType=skia.kPremul_AlphaType)
+    G["s_scene"], G["s_out"] = skia.Surface(G["scene"], **fmt), skia.Surface(G["out"], **fmt)
     # flou du halo : deux gaussiennes (serrée et large) appliquées dans le domaine de Fourier
     fy, fx = np.fft.fftfreq(H // 4)[:, None], np.fft.rfftfreq(W // 4)[None, :]
     f2 = fx * fx + fy * fy
@@ -773,7 +805,7 @@ def bars_layer(tl, f, tau, bx, by, k):
     gy = np.exp(-((ys - by) / sig) ** 2 / 2).astype(np.float32)
     gx = np.exp(-((xs + BOX_L - bx) / (sig * 1.25)) ** 2 / 2).astype(np.float32)
     fall = 1 - 0.38 * np.clip((ys - SURF_Y - 260) / 380, 0, 1)
-    img *= ((0.42 + 0.72 * gy[:, None] * gx[None, :]) * fall[:, None].astype(np.float32))[:, :, None]
+    img *= ((0.42 + 0.04 * k + 0.72 * gy[:, None] * gx[None, :]) * fall[:, None].astype(np.float32))[:, :, None]
     tint = np.asarray(FILL, np.float32) + TIER_RGB[k].astype(np.float32) * (0.015 + 0.02 * float(tl.energy[f]))
     return np.maximum(img, tint) * G["mask"] + G["bg"][BOX_T:BOX_B, BOX_L:BOX_R, 2::-1] * (1 - G["mask"])
 
@@ -834,7 +866,7 @@ def frame(f):
     # cadre
     fc = mix(FRAME_COL, TIER_RGB[k], min(0.6, 0.2 + 0.3 * energy))
     c.drawRRect(skia.RRect.MakeRectXY(skia.Rect.MakeLTRB(BOX_L - 3, BOX_T - 3, BOX_R + 3, BOX_B + 3), 12, 12),
-                skia.Paint(AntiAlias=True, Color=C(fc), Style=skia.Paint.kStroke_Style, StrokeWidth=6))
+                skia.Paint(AntiAlias=True, Color=C(fc), Style=skia.Paint.kStroke_Style, StrokeWidth=6 + 0.4 * k))
     # ondes de choc
     for te, x, col, speed, life, wd in tl.rings:
         a = (S_now - float(tl.S(te))) % tl.S_total
@@ -854,23 +886,38 @@ def frame(f):
     for j in range(1, 15):
         fj = (f - j) % tl.nf
         pts.append((float(tl.ball_x[fj]), float(tl.ball_y[fj] - min(0.6 * tl.dscroll(f, fj), 30.0 * j))))
-    c.save()
-    c.clipRect(skia.Rect.MakeLTRB(BOX_L, BOX_T, BOX_R, BOX_B))
-    tp = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeCap=skia.Paint.kRound_Cap, BlendMode=skia.BlendMode.kPlus)
-    for j in range(13, -1, -1):
-        q = 1 - (j + 0.5) / 15
-        tp.setColor(C(ball_col * q * 0.55))
-        tp.setStrokeWidth(2 * BALL_R * 0.9 * q)
-        c.drawLine(*pts[j + 1], *pts[j], tp)
-    c.restore()
+    P = np.array(pts)
+    if math.hypot(*(P[0] - P[-1])) > 2:
+        d = np.gradient(P, axis=0)
+        nrm = np.stack([-d[:, 1], d[:, 0]], 1) / np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-3)[:, None]
+        hw = (BALL_R * 0.9 * (1 - np.arange(15) / 15))[:, None]
+        path = skia.Path()
+        path.moveTo(*(float(v) for v in (P + nrm * hw)[0]))
+        for q in list(P + nrm * hw)[1:] + list(P - nrm * hw)[::-1]:
+            path.lineTo(float(q[0]), float(q[1]))
+        path.close()
+        tp = skia.Paint(AntiAlias=True, BlendMode=skia.BlendMode.kPlus)
+        tp.setShader(skia.GradientShader.MakeLinear([pts[0], pts[-1]], [C(ball_col, 150), C(ball_col, 0)]))
+        c.save()
+        c.clipRect(skia.Rect.MakeLTRB(BOX_L, BOX_T, BOX_R, BOX_B))
+        c.drawPath(path, tp)
+        c.restore()
+    if plow:                                     # éclat au point de casse : une pulsation par barrière, continu ensuite
+        nb = tl.broken(tau)
+        if nb > 0:
+            e = math.exp(-(tau - float(tl.break_t[nb - 1])) / 0.05)
+            sr = 75 + 9 * k
+            sp_ = skia.Paint(AntiAlias=True, BlendMode=skia.BlendMode.kPlus)
+            sp_.setShader(skia.GradientShader.MakeRadial((bx, surf), sr, [C(mix(ball_col, (255, 255, 255), 0.7), (235 - 18 * k) * e), C(ball_col, 0)]))
+            c.drawCircle(bx, surf, sr, sp_)
     rh = 125 + 14 * k + 60 * slow
     hp = skia.Paint(AntiAlias=True, BlendMode=skia.BlendMode.kPlus)
     hp.setShader(skia.GradientShader.MakeRadial((bx, by), rh, [C(ball_col, 120 + 10 * k), C(ball_col, 0)]))
     c.drawCircle(bx, by, rh, hp)
     vy = (tl.ball_y[f] - tl.ball_y[(f - 1) % tl.nf]) * FPS
-    sy = 1 + min(0.32, abs(vy) / 5200)
+    sy = 1 + min(0.22, abs(vy) / 6500)
     if plow and float(tl.since(tau, tl.land[k])) < 0.07:
-        sy = 0.8                                 # écrasement à l'impact
+        sy = 0.86                                # écrasement à l'impact
     c.save()
     c.translate(bx, by)
     c.scale(1 / sy, sy)
@@ -908,8 +955,15 @@ def frame(f):
         out[:, :ox] = out[:, ox:ox + 1]
     elif ox < 0:
         out[:, ox:] = out[:, ox - 1:ox]
-    # --- textes, tous hors des zones couvertes par TikTok
     c = G["s_out"].getCanvas()
+    c.save()                                     # la balle, redessinée par-dessus le halo : elle reste lisible
+    c.translate(bx + ox, by + oy)
+    c.scale(1 / sy, sy)
+    c.drawCircle(0, 0, BALL_R + 1.5, skia.Paint(AntiAlias=True, Color=skia.Color(0, 0, 0, 110), Style=skia.Paint.kStroke_Style, StrokeWidth=3))
+    c.drawCircle(0, 0, BALL_R, skia.Paint(AntiAlias=True, Color=C(ball_col)))
+    c.drawCircle(0, 0, BALL_R - 6, skia.Paint(AntiAlias=True, Color=0xFFFFFFFF))
+    c.restore()
+    # --- textes, tous hors des zones couvertes par TikTok
     lines = G["title"]
     y = 186.0
     for j, ln in enumerate(lines):
@@ -918,10 +972,15 @@ def frame(f):
         size = min(size, size * 780 / max(1.0, font(size).measureText(ln)))
         if big:
             y += 30
-        text(c, ln, CX, y, size, GOLD if big else (255, 255, 255), 8 if big else 7)
+        beat = 0.07 * math.exp(-8 * min(float(tl.since(tau, e)) for e in tl.bounce[:NT - 1])) if big else 0.0
+        text(c, ln, CX, y, size, GOLD if big else (255, 255, 255), 8 if big else 7, 1 + beat)
         y += size * 0.73 + 8
     since = float(tl.since(tau, tl.land[k]))
     pop = math.exp(-7 * since) * (0.22 if k == NT - 1 else 0.3)
+    if plow:
+        hits = [float(tl.since(tau, th)) for th, _, kk, lvl in tl.heavy if kk == k and lvl == 2 and th <= tau]
+        if hits:
+            pop = max(pop, (0.02 + 0.006 * k) * math.exp(-10 * min(hits)))
     ncol = GOLD if k == NT - 1 else TIER_RGB[k] * 0.5 + 127
     text(c, str(TIERS[k]), CX, 462, NUM_SIZE[k], mix(ncol, (255, 255, 255), min(1, pop * 2.5)), 9, 1 + pop)
     for te, x in tl.popups:
@@ -966,8 +1025,11 @@ def main():
         os.makedirs(os.path.dirname(os.path.abspath(a.wav)), exist_ok=True)
         st, info = build_audio(tl, a.seed)
         write_wav(a.wav, st)
-        print(f"Son écrit : {a.wav} ({len(st) / SR:.3f} s, crête {20 * math.log10(info['peak']):.2f} dB, "
-              f"{info['clipped']} échantillon saturé, limiteur {info['limit_db']:.1f} dB au plus)")
+        print(f"Son écrit : {a.wav} ({len(st) / SR:.3f} s)")
+        print(f"  crête {20 * math.log10(info['peak']):.2f} dB, {info['clipped']} échantillon saturé, limiteur "
+              f"{info['limit_db']:.1f} dB au plus, actif {100 * info['limit_active']:.2f} % du temps")
+        print("  niveau par palier, 200 Hz à 8 kHz (dB) : " + "  ".join(f"{TIERS[k]}: {v:.1f}" for k, v in enumerate(info["tiers"])))
+        print(f"  première seconde {info['first_second']:.1f} dB, silence avant {TIERS[-1]} : crête {info['silence_peak']:.5f}")
     if a.frames:
         os.makedirs(a.frames_dir, exist_ok=True)
         for tok in a.frames.split(","):
@@ -979,6 +1041,9 @@ def main():
             print("Image écrite :", path, flush=True)
     if a.wav or a.frames:
         return
+    if not shutil.which("ffmpeg"):
+        sys.exit("ffmpeg est introuvable : le mp4 ne peut pas être écrit ici. "
+                 "Sans ffmpeg, utiliser --frames (images PNG) et --wav (son).")
     with tempfile.TemporaryDirectory() as tmp:
         wav = os.path.join(tmp, "audio.wav")
         st, info = build_audio(tl, a.seed)
