@@ -8,10 +8,10 @@ prise entre elles se casse en deux billes d'une nouvelle couleur (une couleur pa
 
 Dépendances : pip install -r requirements.txt   (skia-python, numpy)
               ffmpeg dans le PATH, seulement pour écrire le mp4
-La simulation de la graine 10 est fournie (sim_10.npz) : la vidéo est la même partout.
+La simulation de la graine 21 est fournie (sim_21.npz) : la vidéo est la même partout.
 Une autre graine est calculée au premier lancement (environ 10 s), puis gardée.
 
-    python ball_grinder.py --seed 10 --out ball_grinder.mp4
+    python ball_grinder.py --seed 21 --out ball_grinder.mp4
     python ball_grinder.py --frames 0,0.5,10,boom,last      # images PNG, sans ffmpeg
     python ball_grinder.py --wav son.wav                    # son seul, sans ffmpeg
 """
@@ -35,7 +35,7 @@ import grinder_sim as gs
 W, H, FPS, SR = 1080, 1920, 60, 44100
 CX, CY, R, RB = 510.0, 1010.0, gs.R, gs.RB
 SLOW_F = 24                      # images de ralenti entre la 1000e bille et l'explosion
-END_S = 2.7                      # explosion, puis retour à la première image
+END_S = 2.3                      # explosion, puis retour à la première image
 REFORM_S = 1.0                   # l'arène se reforme pendant la dernière seconde
 BG_TOP, BG_BOT = (10, 8, 24), (2, 2, 8)
 GOLD, HOT = (255, 215, 90), (255, 244, 214)
@@ -54,10 +54,10 @@ def hsv(h, s=0.72, v=1.0):
     return np.array(colorsys.hsv_to_rgb(h % 1.0, s, v)) * 255
 
 
-# une couleur par génération : blanc, puis du froid au chaud, puis les verts
-GEN_RGB = np.array([(255, 255, 255), (70, 225, 255), (60, 130, 255), (140, 85, 255), (235, 75, 255), (255, 60, 130),
-                    (255, 75, 45), (255, 145, 30), (255, 215, 50), (165, 240, 50), (40, 215, 110), (120, 255, 215),
-                    (175, 200, 255), (255, 175, 215)] + [(255, 255, 255)] * 6, float)
+# une couleur par génération : deux générations voisines n'ont jamais des teintes proches
+GEN_RGB = np.array([(255, 255, 255), (60, 220, 255), (255, 85, 190), (125, 80, 255), (255, 145, 30), (50, 120, 255),
+                    (255, 225, 50), (255, 50, 60), (50, 220, 95), (225, 80, 255), (120, 255, 225), (255, 190, 160),
+                    (175, 200, 255), (200, 255, 120)] + [(255, 255, 255)] * 6, float)
 
 
 def mix(a, b, q):
@@ -290,8 +290,8 @@ def build_audio(tl):
     for j in range(26):                                        # retombée de billes
         a = 0.12 + 1.3 * (j / 26) ** 1.3
         pan(pluck(key * 4 * 2 ** ((PENTA[rng.integers(5)] + 12 * rng.integers(2)) / 12), 0.4, 10), tb + a, 0.09 * (1 - j / 30), rng.uniform(-R, R))
-    for j in range(gs.N0):                                     # les billes blanches reviennent
-        pan(pluck(key * 2 * 2 ** ((PENTA[j % 5] + 12 * (j // 5)) / 12), 0.5, 8), tl.D - REFORM_S + 0.25 + 0.06 * j, 0.13)
+    for j in range(8):                                     # les billes blanches reviennent
+        pan(pluck(key * 2 * 2 ** ((PENTA[j % 5] + 12 * (j // 5)) / 12), 0.5, 8), tl.D - REFORM_S + 0.2 + 0.06 * j, 0.13)
     low = np.tanh(low)
     ir_len = int(SR * 1.2)
     tt = np.arange(ir_len) / SR
@@ -531,7 +531,7 @@ def frame(f):
         flash = 0.95 * math.exp(-7 * ea)
         shake = 55 * math.exp(-4 * ea)
         drag = (1 - math.exp(-1.6 * ea)) / 1.6
-        fade = float(np.clip((1.75 - ea) / 0.7, 0, 1))
+        fade = float(np.clip((1.35 - ea) / 0.6, 0, 1))
         if fade > 0:
             for sp, col, wd in ((2300, HOT, 34), (1500, GOLD, 22), (900, (255, 70, 60), 16)):
                 q = 1 - ea / 0.9
@@ -587,7 +587,7 @@ def frame(f):
             P, g, ids = tl.at(0)
             V0 = (tl.at(1)[0] - P) * FPS
             for j in range(len(P)):
-                q = back((ra - 0.25 - 0.06 * j) / 0.3)
+                q = back((ra - 0.2 - 0.45 * j / gs.N0) / 0.3)
                 if q > 0.01:
                     x, y = (P[j] + V0[j] * tn).tolist()
                     c.save()
@@ -643,7 +643,7 @@ def frame(f):
             q = min(1.0, ra / 0.6)
             shown = int(round(gs.LIMIT * (gs.N0 / gs.LIMIT) ** q))
             col = mix(GOLD, mix(rc, (255, 255, 255), 0.25), q)
-    text(c, f"{shown:,}", CX, 452, 170, col, 10, 1 + pop)
+    text(c, f"{shown:,}".replace(",", " "), CX, 452, 170, col, 10, 1 + pop)
     # une pastille numérotée par génération
     gap = min(66, 800 / tl.ngen)
     for j in range(tl.ngen):
@@ -671,8 +671,8 @@ def save_png(arr, path):
 # ---------------------------------------------------------------- programme
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--seed", type=int, default=10)
-    ap.add_argument("--title", default="IT EXPLODES AT|1,000 BALLS", help="deux lignes séparées par |")
+    ap.add_argument("--seed", type=int, default=21)
+    ap.add_argument("--title", default="ÇA EXPLOSE À|1 000 BILLES", help="deux lignes séparées par |")
     ap.add_argument("--out", default="ball_grinder.mp4")
     ap.add_argument("--preview", action="store_true", help="encodage rapide, qualité moindre")
     ap.add_argument("--jobs", type=int, default=0, help="processus de rendu (0 = automatique, 1 = un seul)")

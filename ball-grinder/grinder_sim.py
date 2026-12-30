@@ -15,7 +15,8 @@ R = 430.0                        # rayon de l'arène
 RB = 366.0                       # rayon des mâchoires : le couloir restant laisse fuir des billes
 HALF = math.radians(25)          # demi-angle d'une mâchoire
 LIMIT = 1000                     # au-delà, tout explose
-N0 = 8
+N0 = 20
+PUSH = 8.0                       # une bille prise dans une mâchoire en ressort en glissant (px par sous-pas)
 PINCH = 0.35                     # ouverture (radians) sous laquelle rien ne ressort
 RAD = np.array([27, 25, 22.5, 20, 17.8, 15.8, 13.9, 12.3, 11, 10, 9.3, 8.8, 8.4, 8.1, 7.8, 7.5, 7.3, 7.1, 7.0, 6.9])
 SWEEP = 2 * math.pi - 4 * HALF   # chemin de la mâchoire mobile entre deux chocs
@@ -71,13 +72,13 @@ def aperture(t):
 def simulate(seed=0, max_t=60.0, log=False):
     rng = np.random.default_rng(seed)
     a0, a1, _, _ = blades(0.0)
-    # billes blanches : quatre devant la mâchoire qui arrive, les autres dans le reste de l'arène
+    # billes blanches : dix devant la mâchoire qui arrive, les autres dans le reste de l'arène
     gap = wrap(a1 - a0) % (2 * np.pi)
     P = []
     while len(P) < N0:
-        inside = len(P) < 4
+        inside = len(P) < 10
         lo, hi = (a0 + HALF, a0 + gap - HALF) if inside else (a1 + HALF, a0 + 2 * np.pi - HALF)
-        th, rh = rng.uniform(lo, hi), rng.uniform(110, RB - 45 if inside else R - 40)
+        th, rh = rng.uniform(lo, hi), rng.uniform(70, RB - 45 if inside else R - 40)
         p = np.array([math.cos(th), math.sin(th)]) * rh
         ok = all(math.hypot(*(p - q)) > 2 * RAD[0] + 8 for q in P)
         for b in (a0, a1):
@@ -132,9 +133,9 @@ def simulate(seed=0, max_t=60.0, log=False):
                 h = np.nonzero(near & free)[0]
                 fa = b + side[h] * HALF
                 nrm = np.stack([-np.sin(fa) * side[h], np.cos(fa) * side[h]], 1)
-                Q[h] += nrm * (r[h] - face[h])[:, None]
+                Q[h] += nrm * np.minimum(r[h] - face[h], PUSH)[:, None]
                 h = np.nonzero(arc & free)[0]
-                Q[h] *= ((RB + r[h]) / rho[h])[:, None]
+                Q[h] *= (1 + np.minimum(RB + r[h] - rho[h], PUSH) / rho[h])[:, None]
                 fa = b + side * HALF
                 cd = Q - np.stack([np.cos(fa), np.sin(fa)], 1) * RB
                 cl = np.maximum(np.hypot(cd[:, 0], cd[:, 1]), 1e-3)
