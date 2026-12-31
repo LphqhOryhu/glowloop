@@ -9,7 +9,7 @@ dures. La première équipe qui casse tout gagne : la simulation (duel_sim_v2.py
 Dépendances : pip install -r requirements.txt   (skia-python, numpy)
               ffmpeg dans le PATH, seulement pour écrire le mp4
 
-    python barrier_duel_v2.py --seed 39 --out duel_barrieres_v2.mp4
+    python barrier_duel_v2.py --seed 229 --out duel_barrieres_v2.mp4
     python barrier_duel_v2.py --frames 0,0.2,10,win,last      # images PNG, sans ffmpeg
     python barrier_duel_v2.py --wav son.wav                   # son seul, sans ffmpeg
 """
@@ -533,7 +533,7 @@ def save_png(arr, path):
 # ---------------------------------------------------------------- programme
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--seed", type=int, default=39)
+    ap.add_argument("--seed", type=int, default=229)
     ap.add_argument("--out", default="duel_barrieres_v2.mp4")
     ap.add_argument("--preview", action="store_true", help="encodage rapide, qualité moindre")
     ap.add_argument("--jobs", type=int, default=0, help="processus de rendu (0 = automatique, 1 = un seul)")

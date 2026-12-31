@@ -10,6 +10,7 @@ Le rythme de chaque rebond est tiré au sort par la graine : c'est ce qui décid
 (réglé pour environ une chance sur deux).   python duel_sim_v2.py cherche les parties serrées.
 """
 import heapq
+import sys
 
 import numpy as np
 
@@ -19,7 +20,7 @@ THICK = [10 + 9 * k / (NB - 1) for k in range(NB)]
 TOP = [700 + 32.6 * k for k in range(NB)]    # dessus de chaque barrière, à l'écran
 LX = [(70, 490), (520, 940)]                 # bords des deux couloirs
 Y0, Y1 = 490, 1520                           # haut et bas des couloirs
-PERIOD = [1.63, 1.553]                       # temps moyen entre deux rebonds
+PERIOD = [1.63, 1.543]                       # temps moyen entre deux rebonds
 FIRST = [0.12, 0.45]                         # premier choc de chaque côté
 VP = 900.0                                   # vitesse des billes qui passent une barrière cassée
 OUT = 2500.0                                 # après la victoire, les billes sortent par le bas
@@ -53,14 +54,15 @@ def play(lane, seed, full=True):
         te, ye = np.zeros(m), np.zeros(m)
         q = [(float(t), i, k) for i, t in enumerate(f[5])]     # (instant, bille, barrière visée)
         k0, t_hit = k, []
+        vp = (VP * rng.uniform(0.6, 1.3, m)).tolist()          # chaque bille tombe à sa vitesse
         heapq.heapify(q)
         while q:
             t, i, j = heapq.heappop(q)
             if j < k:                                          # barrière déjà cassée : la bille continue
                 if k == NB:
-                    te[i], ye[i] = t + (OUT - TOP[j]) / VP, OUT
+                    te[i], ye[i] = t + (OUT - TOP[j]) / vp[i], OUT
                 else:
-                    heapq.heappush(q, (t + (TOP[k] - TOP[j]) / VP, i, k))
+                    heapq.heappush(q, (t + (TOP[k] - TOP[j]) / vp[i], i, k))
                 continue
             te[i], ye[i] = t, TOP[k]
             hp[k] -= 1
@@ -89,7 +91,8 @@ def play(lane, seed, full=True):
         if win is None:
             m, n = nxt, n + 1
         else:                                                  # dernier vol : les billes tombent hors de l'écran
-            g = fl[-1]
+            g = fl[-1][:, ys < OUT]                            # sans celles qui sont déjà sorties
+            nxt = g.shape[1]
             flights.append(np.concatenate([g, [g[5] + (OUT - TOP[-1]) / 1400, np.full(nxt, OUT), np.full(nxt, TOP[-1])]]))
     # colonnes : t0, x0, y0, sommet, montée, t1 prévu, x1, naissance, fin, y fin, y prévu
     return np.concatenate(flights, 1), np.array(hits), breaks, win
@@ -109,10 +112,10 @@ def where(F, t):
 
 if __name__ == "__main__":
     wins, best = [0, 0], []
-    for seed in range(400):
+    for seed in range(int(sys.argv[1]) if len(sys.argv) > 1 else 0, int(sys.argv[2]) if len(sys.argv) > 2 else 400):
         a, b = play(0, seed), play(1, seed)
         m = a[3] - b[3]
-        wins[m > 0] += 1
+        wins[int(m > 0)] += 1
         if abs(m) < 0.2:
             miss = int(sum(HP) - (a[1][:, 0] <= b[3]).sum()) if m > 0 else int(sum(HP) - (b[1][:, 0] <= a[3]).sum())
             best.append((round(m, 3), seed, miss, round(min(a[3], b[3]), 2)))
